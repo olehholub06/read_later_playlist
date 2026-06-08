@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Read Later Playlist</title>
+    <!-- Google Fonts for Modern Typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="app" v-cloak>
+        <div class="background-blobs">
+            <div class="blob blob-1"></div>
+            <div class="blob blob-2"></div>
+        </div>
+        
+        <div class="container">
+            <header>
+                <div class="header-top">
+                    <button @click="toggleTheme" class="theme-toggle" :title="theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'">
+                        {{ theme === 'dark' ? '☀️' : '🌙' }}
+                    </button>
+                </div>
+                <h1>Read Later <span class="highlight">Playlist</span></h1>
+                <p class="subtitle">Extract YouTube video transcripts automatically.</p>
+                <div class="header-actions" v-if="token">
+                    <span class="user-greeting">Hi, {{ currentUser }}</span>
+                    <button v-if="isAdmin" @click="showAdminPanel = !showAdminPanel" class="btn-secondary btn-small">
+                        {{ showAdminPanel ? 'Back to Playlist' : 'Admin Panel' }}
+                    </button>
+                    <button @click="logout" class="btn-secondary btn-small">Logout</button>
+                </div>
+            </header>
+
+            <main v-if="token && !showAdminPanel">
+                <div class="glass-panel form-container">
+                    <form @submit.prevent="addVideo" class="url-form">
+                        <input 
+                            type="url" 
+                            v-model="newUrl" 
+                            placeholder="Paste YouTube URL here..." 
+                            required
+                            class="url-input"
+                            :disabled="isSubmitting"
+                        >
+                        <button type="submit" class="btn-primary" :disabled="isSubmitting">
+                            <span v-if="!isSubmitting">Add to Playlist</span>
+                            <span v-else class="loader"></span>
+                        </button>
+                    </form>
+                    <p class="error-msg" v-if="error">{{ error }}</p>
+                </div>
+
+                <div class="playlist-container">
+                    <div class="playlist-header">
+                        <h2>Your Transcript Playlist</h2>
+                        <div class="toolbar">
+                            <input type="text" v-model="searchQuery" placeholder="Search by title..." class="url-input search-input">
+                            <label class="toggle-favorite">
+                                <input type="checkbox" v-model="showFavoritesOnly">
+                                Favorites Only
+                            </label>
+                            <select v-model="sortBy" class="sort-select">
+                                <option value="newest">Newest First</option>
+                                <option value="oldest">Oldest First</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div v-if="displayedVideos.length === 0" class="empty-state">
+                        <p v-if="videos.length === 0">No videos added yet. Paste a link above to get started!</p>
+                        <p v-else>No videos match your filters.</p>
+                    </div>
+                    
+                    <div class="playlist" v-else>
+                        <transition-group name="list">
+                            <div v-for="video in displayedVideos" :key="video.id" class="glass-panel video-item">
+                                <div class="video-info">
+                                    <div class="title-row">
+                                        <button @click="toggleExpand(video.id)" :class="['btn-icon', 'arrow-btn', { expanded: expandedVideos[video.id] }]" title="Expand Transcript">
+                                            ▼
+                                        </button>
+                                        <h3 class="video-title">{{ video.title }}</h3>
+                                        <button @click="toggleFavorite(video)" :class="['btn-icon', 'favorite-btn', { active: video.is_favorite }]" title="Toggle Favorite">
+                                            ⭐
+                                        </button>
+                                    </div>
+                                    <span :class="['status-badge', video.status]">
+                                        {{ formatStatus(video.status) }}
+                                    </span>
+                                </div>
+                                
+                                <div class="video-actions">
+                                    <div v-if="video.status === 'processing'" class="processing-indicator">
+                                        <div class="bars">
+                                            <div class="bar"></div>
+                                            <div class="bar"></div>
+                                            <div class="bar"></div>
+                                        </div>
+                                        <span>Extracting transcript...</span>
+                                    </div>
+                                    
+                                    <div v-if="video.status === 'ready'" v-show="expandedVideos[video.id]" class="text-content-wrapper">
+                                        <div class="transcript-box">
+                                            {{ video.text_content }}
+                                        </div>
+                                    </div>
+
+                                    <div v-if="video.status === 'error'" class="error-details">
+                                        <p>Failed: {{ video.error_message }}</p>
+                                    </div>
+
+                                    <button @click="deleteVideo(video.id)" class="btn-icon delete-btn" title="Remove">
+                                        &times;
+                                    </button>
+                                </div>
+                            </div>
+                        </transition-group>
+                    </div>
+                </div>
+            </main>
+
+            <!-- Admin Panel View -->
+            <main v-if="token && showAdminPanel" class="admin-panel">
+                <h2>Admin Dashboard</h2>
+                
+                <div class="admin-section">
+                    <h3>Users</h3>
+                    <div class="glass-panel admin-table-container">
+                        <table class="admin-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Username</th>
+                                    <th>Role</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="u in adminUsers" :key="u.id">
+                                    <td>{{ u.id }}</td>
+                                    <td>{{ u.username }}</td>
+                                    <td>{{ u.is_admin ? 'Admin' : 'User' }}</td>
+                                    <td>
+                                        <button v-if="!u.is_admin" @click="deleteAdminUser(u.id)" class="btn-secondary btn-small btn-danger">Delete</button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="admin-section">
+                    <h3>All Videos</h3>
+                    <div class="glass-panel admin-table-container">
+                        <table class="admin-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>User ID</th>
+                                    <th>Title</th>
+                                    <th>Status</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="v in adminVideos" :key="v.id">
+                                    <td>{{ v.id }}</td>
+                                    <td>{{ v.user_id }}</td>
+                                    <td class="truncate">{{ v.title }}</td>
+                                    <td>{{ v.status }}</td>
+                                    <td>
+                                        <button @click="deleteAdminVideo(v.id)" class="btn-secondary btn-small btn-danger">Delete</button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </main>
+
+            <!-- Auth Overlay -->
+            <div v-if="!token" class="auth-overlay">
+                <div class="glass-panel auth-panel">
+                    <h2>{{ isRegistering ? 'Create Account' : 'Welcome Back' }}</h2>
+                    <form @submit.prevent="handleAuth" class="auth-form">
+                        <input type="text" v-model="authForm.username" placeholder="Username" required class="url-input">
+                        <input type="password" v-model="authForm.password" placeholder="Password" required class="url-input">
+                        <button type="submit" class="btn-primary" :disabled="isSubmittingAuth">
+                            <span v-if="!isSubmittingAuth">{{ isRegistering ? 'Sign Up' : 'Log In' }}</span>
+                            <span v-else class="loader"></span>
+                        </button>
+                    </form>
+                    <p class="error-msg" v-if="authError">{{ authError }}</p>
+                    <p class="auth-switch">
+                        {{ isRegistering ? 'Already have an account?' : 'Need an account?' }}
+                        <a href="#" @click.prevent="isRegistering = !isRegistering">
+                            {{ isRegistering ? 'Log In' : 'Sign Up' }}
+                        </a>
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Vue.js from CDN -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
